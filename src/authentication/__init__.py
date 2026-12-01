@@ -1,0 +1,1 @@
+"""Prototype-only in-memory authentication."""

@@ -1,0 +1,945 @@
+import numpy as np
+import pandas as pd
+import time
+import os
+import re
+
+import pyqtgraph as pg
+
+from PyQt5.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QPushButton,
+    QMessageBox,
+    QDialog
+)
+
+from PyQt5.QtCore import QTimer
+
+from DFT_ECG import (
+    espectro_ecg,
+    calcular_fc
+)
+
+from FILTROS_CONV import (
+    filtro_mediana,
+    filtro_convulcion,
+    dft_ecg
+)
+
+from FASE import VentanaFase
+
+BUFFER = 250 #cambio s
+FS = 250
+
+
+
+class SenalProcesada(QWidget):
+
+    def __init__(self):
+
+        super().__init__()
+        
+        self.tiempo = np.arange(
+            BUFFER
+        ) 
+
+        self.ecg = 320
+
+        self.raw_data = np.full(
+            BUFFER,
+            np.nan
+        )
+        
+        self.filtered_data = np.full(
+            BUFFER,
+            np.nan
+        )
+        self.grabando = False
+
+        self.buffer5s = []
+
+        layout = QVBoxLayout()
+
+        self.plot = pg.PlotWidget()
+        # Escala temporal ECG
+
+        self.tiempo = np.linspace(
+            -1,#-5
+            0,
+            BUFFER
+        )
+
+        self.plot.setClipToView(
+            True
+        )
+
+        self.plot.setDownsampling(
+            auto=True,
+            mode='peak'
+        )
+
+        self.plot.setBackground(
+            "k"
+        )
+        self.plot.showGrid(
+            x=True,
+            y=True,
+            alpha=0.25 #velovidad de barrido 
+        )
+
+
+        self.plot.setTitle(
+            "ECG PROCESADO"
+        )
+
+        self.plot.setYRange(
+            240,
+            600
+        )
+        # Ventana temporal ECG
+
+        self.plot.setXRange(
+            -1,
+            0
+        )
+
+        self.curva = self.plot.plot(
+
+            pen=pg.mkPen(
+                color='lime',
+                width=2.2
+            )
+
+        )
+
+        layout.addWidget(
+            self.plot
+        )
+        self.btnEspectro = QPushButton(
+            "ESPECTRO"
+        )
+        
+        self.btnEspectro.setStyleSheet(
+        """
+        QPushButton{
+        background-color:#003344;
+        color:white;
+        font-size:14pt;
+        font-weight:bold;
+        padding:10px;
+        border-radius:8px;
+        }
+        """
+        )
+        
+        self.btnEspectro.clicked.connect(
+            self.abrirEspectro
+        )
+        
+        layout.addWidget(
+            self.btnEspectro
+        )
+
+        self.btnGuardar = QPushButton(
+            "Guardar 5 segundos"
+        )
+
+        self.btnGuardar.clicked.connect(
+            self.iniciarGrabar
+        )
+
+        layout.addWidget(
+            self.btnGuardar
+        )
+
+        self.setLayout(
+            layout
+        )
+
+        self.timer = QTimer()
+
+        self.timer.timeout.connect(
+            self.updatePlot
+        )
+
+        self.timer.start(10)
+
+
+         # ESPECTRO ECG
+
+    def abrirEspectro(self):
+    
+        if hasattr(self, "ventanaFFT"):
+            try:
+                self.ventanaFFT.close()
+            except:
+                pass
+    
+        if hasattr(self, "timerFFT"):
+            try:
+                self.timerFFT.stop()
+            except:
+                pass
+    
+        self.ventanaFFT = QDialog()
+    
+        self.ventanaFFT.setWindowTitle(
+            "ESPECTRO ECG"
+        )
+    
+        self.ventanaFFT.resize(
+            1000,
+            600
+        )
+    
+        layout = QVBoxLayout()
+    
+        # ---------------------
+        # BOTON FASE
+        # ---------------------
+    
+        self.btnFase = QPushButton(
+            "FASE"
+        )
+    
+        self.btnFase.clicked.connect(
+            self.abrirFase
+        )
+    
+        layout.addWidget(
+            self.btnFase
+        )
+    
+        # ---------------------
+        # GRAFICA FFT
+        # ---------------------
+    
+        self.plotFFT = pg.PlotWidget()
+    
+        # BOTON RESET FLOTANTE
+    
+        self.btnResetFFT = QPushButton(
+            "⟳",
+            self.plotFFT
+        )
+    
+        self.btnResetFFT.setGeometry(
+            20,
+            80,
+            45,
+            45
+        )
+    
+        self.btnResetFFT.setStyleSheet("""
+        QPushButton{
+            background:#ff00ff;
+            color:white;
+            border-radius:22px;
+            font-size:20px;
+            font-weight:bold;
+        }
+        QPushButton:hover{
+            background:#ff33ff;
+        }
+        """)
+    
+        self.btnResetFFT.clicked.connect(
+            self.reiniciarECG
+        )
+    
+        self.plotFFT.addLegend()
+    
+        self.plotFFT.setBackground("k")
+    
+        self.plotFFT.showGrid(
+            x=True,
+            y=True,
+            alpha=0.3
+        )
+    
+        self.plotFFT.setTitle(
+            "MAGNITUD ESPECTRAL ECG"
+        )
+    
+        self.plotFFT.setLabel(
+            'bottom',
+            'Frecuencia (Hz)'
+        )
+    
+        self.plotFFT.setLabel(
+            'left',
+            'Magnitud'
+        )
+    
+        layout.addWidget(
+            self.plotFFT
+        )
+    
+        self.ventanaFFT.setLayout(
+            layout
+        )
+    
+        self.timerFFT = QTimer()
+    
+        self.timerFFT.timeout.connect(
+            self.actualizarFFT
+        )
+    
+        self.timerFFT.start(
+            250 ##CAMBIAR
+        )
+    
+        self.ventanaFFT.show()
+        
+    def reiniciarECG(self):
+        
+        ventana = self.window()
+        
+        try:
+            ventana.limpiarSerial()
+        except:
+            pass
+    
+        self.raw_data = np.ones(
+            BUFFER
+        ) * 320
+    
+        self.filtered_data = np.ones(
+            BUFFER
+        ) * 320
+    
+        self.buffer5s = []
+    
+        self.ecg = 320
+    
+        #self.curva.clear()
+        self.curva.setData(
+            self.tiempo,
+            self.filtered_data
+        )
+    
+        if hasattr(self, "plotFFT"):
+            self.plotFFT.clear()
+    
+        if hasattr(self, "plotFase"):
+            self.plotFase.clear()
+    
+        QMessageBox.information(
+            self,
+            "Reinicio",
+            "Adquisición reiniciada"
+        
+        )
+            
+        
+    def actualizarFase(self):
+    
+        frecuencia, magnitud, fase = espectro_ecg(
+    
+            self.filtered_data
+    
+        )
+    
+        if frecuencia is None:
+            return
+    
+        self.plotFase.clear()
+    
+        self.plotFase.plot(
+    
+            frecuencia,
+    
+            fase,
+    
+            pen=pg.mkPen(
+                'magenta',
+                width=2
+            )
+    
+        )
+    
+        self.plotFase.setLabel(
+    
+            'left',
+    
+            'Fase (rad)'
+    
+        )
+    
+        self.plotFase.setLabel(
+    
+            'bottom',
+    
+            'Frecuencia (Hz)'
+    
+        )
+    
+        self.plotFase.setXRange(
+            0,
+            40
+        )
+    def abrirFase(self):
+    
+        if hasattr(
+            self,
+            "ventanaFase"
+        ):
+            try:
+                self.ventanaFase.close()
+            except:
+                pass
+    
+        self.ventanaFase = VentanaFase()
+    
+        self.ventanaFase.resize(
+            1200,
+            800
+        )
+    
+        self.ventanaFase.show()
+    
+        self.timerVentanaFase = QTimer()
+    
+        self.timerVentanaFase.timeout.connect(
+            self.actualizarVentanaFase
+        )
+    
+        self.timerVentanaFase.start(
+            200  #### velovidad de muestreo  
+        )
+    def actualizarVentanaFase(self):
+    
+        if not hasattr(
+            self,
+            "ventanaFase"
+        ):
+            return
+    
+        try:
+    
+            self.ventanaFase.actualizar(
+    
+                self.filtered_data
+    
+            )
+    
+        except:
+    
+            pass
+
+    def actualizarFFT(self):
+
+        frecuencia,magnitud, fase = espectro_ecg(
+    
+            self.filtered_data
+    
+        )
+    
+        if frecuencia is None:
+            return
+    
+        bpm = max(
+            calcular_fc(
+                self.filtered_data,
+                FS
+            ),
+            1
+        )
+    
+        self.plotFFT.clear()
+        
+        
+        # REGIONES FISIOLOGICAS
+    
+        banda_resp = (
+    
+            frecuencia <= 0.5
+    
+        )
+    
+        banda_pt = (
+    
+            frecuencia > 0.5
+    
+        ) & (
+    
+            frecuencia <= 5
+    
+        )
+    
+        banda_qrs = (
+    
+            frecuencia > 5
+    
+        ) & (
+    
+            frecuencia <= 15
+    
+        )
+    
+        banda_ruido = (
+    
+            frecuencia > 15
+    
+        )
+    
+        # ECG COMPLETO
+    
+        curva = self.plotFFT.plot(
+    
+            frecuencia,
+    
+            magnitud,
+    
+            pen=pg.mkPen(
+    
+                color=(0,255,255),
+    
+                width=3
+    
+            ),
+    
+            name="ECG"
+    
+        )
+    
+        curva_cero = pg.PlotCurveItem(
+    
+            frecuencia,
+    
+            np.zeros_like(
+                magnitud
+            )
+    
+        )
+    
+        area = pg.FillBetweenItem(
+    
+            curva,
+    
+            curva_cero,
+    
+            brush=(0,255,255,30)
+    
+        )
+    
+        self.plotFFT.addItem(
+            area
+        )
+    
+        # RESPIRACION
+    
+        self.plotFFT.plot(
+    
+            frecuencia[banda_resp],
+    
+            magnitud[banda_resp],
+    
+            pen=pg.mkPen(
+    
+                color=(255,165,0),
+    
+                width=5
+    
+            ),
+    
+            name="Respiracion"
+    
+        )
+    
+        # =====================================
+        # P-T
+        # =====================================
+    
+        self.plotFFT.plot(
+    
+            frecuencia[banda_pt],
+    
+            magnitud[banda_pt],
+    
+            pen=pg.mkPen(
+    
+                color=(255,255,0),
+    
+                width=5
+    
+            ),
+    
+            name="Ondas P-T"
+    
+        )
+    
+        # =====================================
+        # QRS
+        # =====================================
+    
+        self.plotFFT.plot(
+    
+            frecuencia[banda_qrs],
+    
+            magnitud[banda_qrs],
+    
+            pen=pg.mkPen(
+    
+                color=(0,255,0),
+    
+                width=5
+    
+            ),
+    
+            name="Complejo QRS"
+    
+        )
+    
+        # =====================================
+        # EMG
+        # =====================================
+    
+        self.plotFFT.plot(
+    
+            frecuencia[banda_ruido],
+    
+            magnitud[banda_ruido],
+    
+            pen=pg.mkPen(
+    
+                color=(255,0,0),
+    
+                width=5
+    
+            ),
+    
+            name="Ruido Muscular"
+    
+        )
+    
+        # =====================================
+        # FC BPM
+        # =====================================
+    
+        fc_hz = bpm / 60
+    
+        linea_fc = pg.InfiniteLine(
+    
+            pos=fc_hz,
+    
+            angle=90,
+    
+            pen=pg.mkPen(
+    
+                color='white',
+    
+                width=2
+    
+            )
+    
+        )
+    
+        self.plotFFT.addItem(
+            linea_fc
+        )
+    
+        texto_fc = pg.TextItem(
+    
+            f"{bpm:.1f} BPM",
+    
+            color='white'
+    
+        )
+    
+        texto_fc.setPos(
+    
+            fc_hz + 0.2,
+    
+            0.55
+    
+        )
+    
+        self.plotFFT.addItem(
+            texto_fc
+        )
+    
+        # =====================================
+        # ETIQUETAS
+        # =====================================
+    
+        t1 = pg.TextItem(
+    
+            "Resp",
+    
+            color=(255,165,0)
+    
+        )
+    
+        t1.setPos(
+            0.15,
+            0.8
+        )
+    
+        self.plotFFT.addItem(
+            t1
+        )
+    
+        t2 = pg.TextItem(
+    
+            "P-T",
+    
+            color=(255,255,0)
+    
+        )
+    
+        t2.setPos(
+            2,
+            0.2
+        )
+    
+        self.plotFFT.addItem(
+            t2
+        )
+    
+        t3 = pg.TextItem(
+    
+            "QRS",
+    
+            color=(0,255,0)
+    
+        )
+    
+        t3.setPos(
+            8,
+            0.75
+        )
+    
+        self.plotFFT.addItem(
+            t3
+        )
+    
+        t4 = pg.TextItem(
+    
+            "Ruido muscular",
+    
+            color=(255,0,0)
+    
+        )
+    
+        t4.setPos(
+            20,
+            0.12
+        )
+    
+        self.plotFFT.addItem(
+            t4
+        )
+    
+        self.plotFFT.setLabel(
+    
+            'left',
+    
+            'magnitud Relativa'
+    
+        )
+    
+        self.plotFFT.setLabel(
+    
+            'bottom',
+    
+            'Frecuencia (Hz)'
+    
+        )
+    
+        self.plotFFT.setXRange(
+            0,
+            40
+        )
+    
+        #self.plotFFT.setYRange(
+           # 0,
+            #1.15
+       # )
+        self.plotFFT.setAutoVisible(
+            y=True
+        )
+        
+        self.plotFFT.enableAutoRange(
+            axis='y'
+        )
+        # INICIAR CAPTURA
+
+    def iniciarGrabar(self):
+
+        self.grabando = True
+
+        self.buffer5s = []
+
+    # ACTUALIZAR ECG
+
+    def updatePlot(self):
+
+        self.raw_data = np.roll(
+            self.raw_data,
+            -1
+        )
+
+        self.raw_data[-1] = self.ecg
+
+        # ---------------------------------
+        # x[n] = ECG adquirido
+        # ---------------------------------
+
+        mediana = filtro_mediana(
+            self.raw_data
+        )
+
+        # ---------------------------------
+        # y[n] = x[n] * h[n]
+        # Convolución FIR
+        # ---------------------------------
+
+        filtrada = filtro_convulcion(
+            mediana
+        )
+        
+        #retardo=10
+        
+        self.filtered_data = filtrada
+
+        self.curva.setData(
+            self.tiempo,
+            self.filtered_data
+        )
+
+        # ---------------------------------
+        # GUARDAR 5 SEGUNDOS
+        # ---------------------------------
+
+        if self.grabando:
+
+            self.buffer5s.append(
+                [
+                    self.ecg,
+                    self.filtered_data[-1]
+                ]
+            )
+
+            if len(
+                self.buffer5s
+            ) >= FS * 5:
+
+                self.grabando = False
+
+                self.guardarCSV()
+
+
+    def guardarCSV(self):
+
+        try:
+
+            ventana = self.window()
+
+            nombre_usuario = (
+
+                ventana.datos.nombre.text()
+
+                .strip()
+
+            )
+
+            apellido_usuario = (
+
+                ventana.datos.apellido.text()
+
+                .strip()
+
+            )
+
+        except Exception:
+
+            nombre_usuario = ""
+
+            apellido_usuario = ""
+
+
+        # LIMPIAR CARACTERES
+
+        nombre_usuario = re.sub(
+            r'[^A-Za-z0-9]',
+            '',
+            nombre_usuario
+        )
+
+        apellido_usuario = re.sub(
+            r'[^A-Za-z0-9]',
+            '',
+            apellido_usuario
+        )
+
+        fecha = time.strftime(
+            "%Y%m%d_%H%M%S"
+        )
+        # NOMBRE DE ARCHIVO
+
+        if nombre_usuario != "" or apellido_usuario != "":
+
+            nombre_archivo = (
+
+                f"ECG_"
+                f"{nombre_usuario}_"
+                f"{apellido_usuario}_"
+                f"{fecha}.csv"
+
+            )
+
+        else:
+
+            contador = 1
+
+            while True:
+
+                nombre_archivo = (
+
+                    f"ECG_USUARIO_DESCONOCIDO_"
+                    f"{contador}_"
+                    f"{fecha}.csv"
+
+                )
+
+                if not os.path.exists(
+                    nombre_archivo
+                ):
+                    break
+
+                contador += 1
+
+        # DATAFRAME
+
+        df = pd.DataFrame(
+
+            self.buffer5s,
+
+            columns=[
+                "ECG_CRUDO",
+                "ECG_PROCESADO"
+            ]
+
+        )
+
+        # GUARDADO
+
+        df.to_csv(
+
+            nombre_archivo,
+
+            index=False
+
+        )
+
+        QMessageBox.information(
+
+            self,
+
+            "Guardado",
+
+            f"Archivo guardado:\n\n{nombre_archivo}"
+
+        )

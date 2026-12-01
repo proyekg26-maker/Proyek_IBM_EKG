@@ -1,0 +1,122 @@
+import numpy as np
+from scipy.signal import medfilt# y[n] = x[n] * h[n]
+def convolucion(x, h):
+
+    lx = len(x)
+    lh = len(h)
+
+    y = np.zeros(lx + lh - 1)
+
+    for n in range(len(y)):
+
+        suma = 0
+
+        for k in range(lx):
+
+            if 0 <= n - k < lh:
+
+                suma += (
+                    x[k]
+                    *
+                    h[n - k]
+                )
+
+        y[n] = suma
+
+    return y
+
+
+def filtro_mediana(signal):
+
+    return medfilt(
+        signal,
+        kernel_size=3
+    )
+
+# FIR ECG POR CONVOLUCION
+
+def filtro_convulcion(signal):
+
+    # x[n] Señal ECG
+    x = signal
+    # h[n] Respuesta impulsional
+    
+    h = np.array(
+    
+    [
+        0.05,
+        0.15,
+        0.60,
+        0.15,
+        0.05
+    ],
+    
+    dtype=float
+    
+    )
+
+    """h = np.array(
+
+        [
+            0.10,
+            0.20,
+            0.40,
+            0.20,
+            0.10
+        ],
+
+        dtype=float
+
+    )
+    # y[n] = x[n] * h[n]
+    y = convolucion(
+        x,
+        h
+    )"""
+
+    # Equivalente y = conv(x,h,'same') 
+    # Que es equivalente a una convolución del mismo tamaño que u.
+
+    inicio = (len(h) - 1) // 2
+
+    y = y[
+        inicio :
+        inicio + len(x)
+    ]
+
+    return y
+
+# TRANSFORMADA DISCRETA DE FOURIER X[k]
+def dft_ecg(x):
+
+    N = len(x)
+
+    X = np.zeros(
+        N,
+        dtype=complex
+    )
+
+    for k in range(N):
+
+        suma_compleja = 0j
+
+        for n in range(N):
+
+            exponente = (
+                -1j
+                * 2
+                * np.pi
+                * k
+                * n
+                / N
+            )
+
+            suma_compleja += (
+                x[n]
+                *
+                np.exp(exponente)
+            )
+
+        X[k] = suma_compleja
+
+    return X

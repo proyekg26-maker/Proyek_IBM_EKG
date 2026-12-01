@@ -1,0 +1,4 @@
+flet
+flet-charts
+pyserial
+paho-mqtt>=2.1,<3

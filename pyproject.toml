@@ -1,0 +1,33 @@
+[project]
+name = "proyek-ibm"
+version = "1.0.0"
+requires-python = ">=3.12"
+authors = [
+    { name = "ProyeK_IBM", email = "proyekg26@gmail.com" }
+]
+dependencies = [
+    "flet",
+    "flet-charts",
+    "pyserial",
+    "paho-mqtt>=2.1,<3"
+]
+description = "Flet biomedical patient management and serial ECG acquisition workspace with a clearly labelled demo mode."
+
+[dependency-groups]
+dev = [
+    "flet-cli",
+    "flet-desktop",
+    "flet-web"
+]
+
+[tool.flet.metadata]
+title = "PROYEK_IBM"
+
+[tool.flet]
+org = "dev.flet"
+company = "ProyeK_IBM"
+copyright = "Copyright (C) 2026 by ProyeK_IBM"
+product = "PROYEK_IBM"
+
+[tool.flet.app]
+path = "src"

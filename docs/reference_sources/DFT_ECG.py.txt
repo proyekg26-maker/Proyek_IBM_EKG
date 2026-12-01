@@ -1,0 +1,235 @@
+# ESPECTRO ECG CLINICO
+
+import numpy as np
+from scipy.signal import find_peaks
+
+from FILTROS_CONV import dft_ecg
+
+FS = 250
+
+
+def espectro_ecg(ecg, fs=FS):
+
+    NFFT = 250
+
+    if len(ecg) < NFFT:
+        return None, None, None
+
+    ecg = ecg[-NFFT:].copy()
+
+    ecg = ecg - np.mean(ecg)
+
+    # ==================================
+    # VENTANA HAMMING
+    # ==================================
+
+    ecg = ecg * np.hamming(
+        len(ecg)
+    )
+
+    # ==================================
+    # ALINEACION PICO R
+    # ==================================
+
+    r_peak = np.argmax(ecg)
+
+    desplazamiento = (
+        len(ecg) // 2
+        - r_peak
+    )
+
+    ecg = np.roll(
+        ecg,
+        desplazamiento
+    )
+
+    # ==================================
+    # DFT MANUAL
+    # ==================================
+
+    X = dft_ecg(ecg)
+
+    # ==================================
+    # MAGNITUD
+    # ==================================
+
+    magnitud = (
+
+        2 *
+
+        np.abs(X)
+
+    ) / NFFT
+
+    # ==================================
+    # FASE
+    # ==================================
+
+    fase = np.angle(
+        X
+    )
+
+    fase = np.unwrap(
+        fase
+    )
+
+    # ==================================
+    # MITAD POSITIVA
+    # ==================================
+
+    magnitud = magnitud[
+        :NFFT // 2
+    ]
+
+    fase = fase[
+        :NFFT // 2
+    ]
+
+    # ==================================
+    # UMBRAL FASE
+    # ==================================
+
+    umbral = (
+
+        0.05 *
+
+        np.max(
+            magnitud
+        )
+
+    )
+
+    fase[
+        magnitud < umbral
+    ] = np.nan
+
+    # ==================================
+    # VECTOR FRECUENCIA
+    # ==================================
+
+    frecuencia = (
+
+        np.arange(
+            NFFT // 2
+        )
+
+        * fs
+
+        / NFFT
+
+    )
+
+    # ==================================
+    # LIMITE CLINICO
+    # ==================================
+
+    mascara = (
+        frecuencia <= 40
+    )
+
+    frecuencia = frecuencia[
+        mascara
+    ]
+
+    magnitud = magnitud[
+        mascara
+    ]
+
+    fase = fase[
+        mascara
+    ]
+
+    # ==================================
+    # SUAVIZADO ECG
+    # ==================================
+
+    kernel = np.ones(
+        5
+    ) / 5
+
+    magnitud = np.convolve(
+
+        magnitud,
+
+        kernel,
+
+        mode='same'
+
+    )
+
+    # ==================================
+    # FRECUENCIA DOMINANTE
+    # ==================================
+
+    indice_global = np.argmax(
+        magnitud
+    )
+
+    f_dom = frecuencia[
+        indice_global
+    ]
+
+    # ==================================
+    # NORMALIZACION
+    # ==================================
+
+    maximo = np.max(
+        magnitud
+    )
+
+    if maximo > 0:
+
+        magnitud = (
+            magnitud /
+            maximo
+        )
+
+    return (
+
+        frecuencia,
+
+        magnitud,
+
+        fase
+
+    )
+
+
+def calcular_fc(ecg, fs=250):
+
+    ecg = np.asarray(
+        ecg
+    )
+
+    ecg = ecg - np.mean(
+        ecg
+    )
+
+    picos, _ = find_peaks(
+
+        ecg,
+
+        distance=int(
+            fs * 0.45
+        ),
+
+        prominence=np.std(
+            ecg
+        )
+
+    )
+
+    if len(picos) < 2:
+        return 0
+
+    rr = np.diff(
+        picos
+    )
+
+    rr_prom = np.mean(
+        rr
+    ) / fs
+
+    bpm = 60 / rr_prom
+
+    return bpm
